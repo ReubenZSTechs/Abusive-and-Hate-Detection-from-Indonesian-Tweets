@@ -2,7 +2,7 @@
 
 > **Content warning:** this project works with real hateful and abusive tweets. The examples in the notebook contain offensive language.
 
-A deep-learning system that reads an Indonesian tweet and tells a content moderator, in one pass:
+A deep-learning NLP system that reads an Indonesian tweet and tells a content moderator, in one pass:
 
 1. **Is it hate speech?** And separately, **is it abusive** (crude or offensive language)?
 2. If it is hate speech: **who is targeted** (one individual or a group), **what it is about** (religion, race, physical traits, gender, or other), and **how severe** it is (weak, moderate, strong).
@@ -60,26 +60,27 @@ The dataset follows a fixed rule: an attack on an **individual** is either *Weak
 
 ## Results at a glance
 
-All numbers are the mean ± standard deviation over **4 training runs with different random seeds**, measured on a held-out **test set of 1,294 tweets** that was never used for training or model selection.
+All numbers are the mean ± standard deviation over **4 training runs with different random seeds** (50, 54, 59, 65), measured on a held-out **test set of 1,294 tweets** that was never used for training or model selection. Bold marks the best value in each column.
 
-| Model | Macro-F1 (main metric) | Micro-F1 | Category F1 | Severity F1 | Impossible label combinations |
-| --- | --- | --- | --- | --- | --- |
-| BiLSTM + attention (classic baseline) | 0.601 ± 0.036 | 0.721 | 0.464 | 0.643 | 7.2% of tweets |
-| IndoBERT, flat classifier (modern baseline) | 0.717 ± 0.009 | 0.784 | 0.648 | 0.716 | 3.2% of tweets |
-| **Proposed hierarchical IndoBERT** | **0.733 ± 0.005** | **0.786** | **0.673** | **0.739** | **0%** |
+| Model | Macro-F1 (main metric) | Micro-F1 | Target F1 | Category F1 | Severity F1 | Impossible label combinations |
+| --- | --- | --- | --- | --- | --- | --- |
+| BiLSTM + attention (classic baseline) | 0.620 ± 0.016 | 0.732 | 0.668 | 0.490 | 0.661 | 6.0% of tweets |
+| IndoBERT, flat classifier (modern baseline) | 0.708 ± 0.015 | **0.790** | **0.736** | 0.610 | **0.734** | 4.0% of tweets |
+| **Proposed hierarchical IndoBERT** | **0.732 ± 0.012** | 0.786 | 0.724 | **0.682** | 0.723 | **0%** |
 
 **What this means in plain terms**
 
-- **Pre-trained language models make the biggest difference.** Both IndoBERT models beat the BiLSTM trained from scratch by about 12 points of macro-F1.
-- **The proposed design adds a smaller, consistent gain** (+1.6 points), mostly on the rare and hard sub-labels: physical (+6.4 points), strong severity (+5.6), and gender (+3.2).
-- **Its outputs are always well-formed.** A moderator never sees "hate speech, but no target" or "individual attack with moderate severity". The flat IndoBERT produces such contradictions in about 1 of every 31 tweets.
-- **Being honest about the margin:** on the *validation* set the two IndoBERT models are tied (0.736 vs 0.735). With only 4 runs, the test-set advantage is suggestive, not conclusive.
+- **Pre-trained language models make the biggest difference.** The two IndoBERT models beat the BiLSTM trained from scratch by about 9 to 11 points of macro-F1.
+- **The proposed design adds a further +2.4 points of macro-F1**, and almost all of it comes from the rare hate categories: physical (+17.4 points), gender (+15.6) and religion (+2.9). Category F1 rises from 0.610 to 0.682.
+- **It is not better everywhere.** The flat IndoBERT is slightly better at detecting HS/Abusive (0.886 vs 0.879), at choosing the target (0.736 vs 0.724), and at choosing the severity (0.734 vs 0.723). Severity F1 is about the same for strong attacks (0.811 vs 0.809).
+- **Its outputs are always well-formed.** A moderator never sees "hate speech, but no target" or "individual attack with moderate severity". The flat IndoBERT produces such contradictions in about 1 of every 25 tweets, and the BiLSTM in about 1 of every 17.
+- **Being honest about the margin:** the proposed model beats the flat IndoBERT in all 4 seeds, on both validation (+2.2 points) and test (+2.4 points). A paired t-test over the seeds gives p ≈ 0.02 on validation and p ≈ 0.06 on test. With only 4 runs, and with the flat baseline possibly under-trained (see [Limitations](#limitations-and-responsible-use)), this is moderate evidence, not proof.
 
-**Per-label quality of the best model (test set)**
+**Per-label quality of the best checkpoint (proposed model, seed 50, test set)**
 
 | Works well | Usable with care | Weak spots |
 | --- | --- | --- |
-| Abusive (F1 0.92), HS_Strong (0.85), HS (0.83) | Target, Weak/Moderate, Religion, Race, Other (0.65–0.78) | **HS_Gender** (0.56, misses half), **HS_Physical** (0.63, many false alarms) |
+| Abusive (F1 0.92), HS (0.85), HS_Strong (0.80), Other (0.79) | Race, Individual, Weak, Group, Religion, Moderate (0.65–0.77) | **HS_Gender** (0.56, misses half), **HS_Physical** (0.72 on this run, but 0.63 averaged over seeds: unstable) |
 
 ## How it works (plain-language overview)
 
@@ -101,15 +102,16 @@ All numbers are the mean ± standard deviation over **4 training runs with diffe
 | **Idea** | Reads the tweet word by word, forwards and backwards, and learns which words matter most | Uses a large model pre-trained on Indonesian text, plus a small classifier | Same pre-trained model, but the classifier mirrors the label hierarchy |
 | **Text input** | Cleaned + slang-normalised words | Cleaned text, IndoBERT sub-word tokens | Cleaned text, IndoBERT sub-word tokens |
 | **How labels are predicted** | 12 independent yes/no outputs | 12 independent yes/no outputs | HS & Abusive: yes/no. Target × Severity: one 4-way choice. Category: yes/no each. All sub-labels switched off when HS = no |
-| **Parameters** | 4.9 M | 125.1 M | 129.8 M |
+| **Parameters** | 10.1 M | 126.7 M | 142.3 M |
 | **Pre-trained?** | No (learned from scratch) | Yes (`indobenchmark/indobert-base-p1`) | Yes (same) |
 
 **What makes Model 3 different (technical summary)**
 
 - **Group attention pooling:** three learned "queries" (one each for HS/Abusive, target-severity, and category) each pick out the words most relevant to their own question, instead of sharing a single sentence summary.
+- **HS feature gate:** a learned sigmoid gate, computed from the HS/Abusive features, scales the target-severity and category features. The search selected it for the final model (`use_hs_gate = True`).
 - **Joint target × severity head:** the four legal combinations (Individual-Weak, Individual-Strong, Group-Moderate, Group-Strong) are predicted with a single softmax, so illegal pairs cannot occur.
 - **Asymmetric Loss (ASL)** for the rare categories, which down-weights the many easy "no" examples.
-- **Marginal consistency loss** and **uncertainty weighting** to balance the sub-tasks automatically.
+- **Marginal consistency loss** (weight 0.10 in the final model) and **uncertainty weighting** to balance the sub-tasks automatically.
 - **Hierarchical decoding:** if HS = no, every sub-label is set to no. If HS = yes, at least one category is always chosen.
 
 ## Repository structure
@@ -131,7 +133,7 @@ All numbers are the mean ± standard deviation over **4 training runs with diffe
 ### Requirements
 
 - **Python** 3.10 or newer (the code uses `X | None` type hints).
-- **Hardware:** an NVIDIA GPU is strongly recommended. The IndoBERT models use batch size 128 with bfloat16 mixed precision when the GPU supports it; about 16 GB of VRAM is a comfortable target. The notebook also runs on Apple Silicon (`mps`) or CPU, but much more slowly.
+- **Hardware:** an NVIDIA GPU is strongly recommended. The recorded run used batch size 32, with bfloat16 mixed precision when the GPU supports it. If you run out of GPU memory, lower `CONFIG['BATCH_SIZE']`. The notebook also runs on Apple Silicon (`mps`) or CPU, but much more slowly.
 - **Internet access** on the first run, to download `indobenchmark/indobert-base-p1` from Hugging Face.
 
 ### Installation
@@ -166,14 +168,14 @@ Run the cells **top to bottom**: later sections depend on objects created earlie
 | 6–7. Dataset & splitting | Vocabulary, iterative stratification, DataLoaders | < 1 min |
 | 8. Models | Loss functions and the three model classes | – |
 | 9. Train / eval / test functions | Training loop with early stopping, metrics, checkpointing | – |
-| 10. Hyperparameter search | 40 random trials per model on `hp_train` | BiLSTM ≈ 6 min, IndoBERT flat ≈ 2.3 h, Proposed ≈ 1.5 h |
-| 11. Final training | Best settings × 4 seeds, full training set | several hours in total |
+| 10. Hyperparameter search | 40 random trials per model on `hp_train` | BiLSTM ≈ 15 min, IndoBERT flat ≈ 36 min, Proposed ≈ 35 min |
+| 11. Final training | Best settings × 4 seeds, full training set (12 runs) | not timed in the notebook |
 | 12. Testing | Every checkpoint is evaluated once on the test set | minutes |
 | 13. Evaluation | Mean ± std per model, per-label F1, overfitting check, confusion matrices | < 1 min |
 | 14. Error analysis | Which tweets fail and why | < 1 min |
 | 15. Conclusions | Answers to the research questions, limitations, usage notes | – |
 
-\*Search times are from the recorded run on a single CUDA GPU. Your times will vary.
+\*Search times are the summed trial times from the recorded run on a single CUDA GPU. Your times will vary.
 
 **Resuming after a restart.** Search results are written to `results/hyperparameter_search_<model>.csv` after every trial, and section 11 reloads them with `load_search_results()` if `hp_results` is empty. Final checkpoints are saved with fixed seeds (`FINAL_SEEDS`), so sections 12–14 can be re-run without retraining as long as `models/` is intact.
 
@@ -183,7 +185,7 @@ Run the cells **top to bottom**: later sections depend on objects created earlie
 | --- | --- |
 | Make the search faster | `CONFIG['N_ITER_HYPERPARAMETER']` (default 40) or `HP_TRAIN_FRACTION` (default 0.5) |
 | Use fewer or more seeds in final training | `CONFIG['STABILITY_SEED_CHECK']` (default 4) |
-| Fit a smaller GPU | `CONFIG['BATCH_SIZE']` (default 128) |
+| Fit a smaller GPU | `CONFIG['BATCH_SIZE']` (default 32) |
 
 ### Trying the best model on a new tweet
 
@@ -229,12 +231,14 @@ Plain accuracy per label is misleading here: always answering "not gender hate" 
 
 ## Limitations and responsible use
 
-- **Use it to triage, not to remove.** About 1 in 6 tweets flagged as hate speech is not hate speech. Many false alarms are **political criticism**, so automatic removal could suppress legitimate speech. A human should make the final call.
-- **Do not rely on the gender label.** The model misses about half of gender-based hate (recall 0.47).
-- **Probabilities are over-confident.** Validation loss rises after the first few epochs while F1 keeps improving, so raw probabilities are not well calibrated. To rank the queue, use the predicted severity and target rather than raw probability scores.
+- **Use it to triage, not to remove.** About 1 in 6 tweets flagged as hate speech is not hate speech (86 of 554 in the best run). Almost half of these false alarms (46.5%) are crude but not hateful, and many others are **political criticism**, so automatic removal could suppress legitimate speech. A human should make the final call.
+- **Do not rely on the gender label.** The model misses half of gender-based hate (recall 0.50).
+- **The physical label is unstable.** Its F1 is 0.72 on the best run but 0.63 averaged over 4 seeds (std 0.08), with only 31 test examples.
+- **Probabilities are over-confident.** Validation loss is lowest after 2–5 epochs and then rises, while F1 keeps improving, so raw probabilities are not well calibrated. To rank the queue, use the predicted severity and target rather than raw probability scores.
+- **The flat baseline may be under-trained.** Its best epoch was the last allowed epoch (8) in all 4 seeds, so it might have improved with more epochs. The +2.4-point gap could be somewhat overstated.
+- **The contribution of each component is unknown.** The search selected the HS feature gate (gated trials averaged 0.682 validation macro-F1 vs 0.659 without), but those trials used a single seed and changed all other settings at the same time. No component-by-component ablation was run.
 - **The data is from one period.** The tweets were collected around 2018, before the 2019 Indonesian election, and many are political. Language and targets change over time, so the model should be re-evaluated before use on current data.
 - **Labels are imperfect.** Some near-identical tweets carry different severity labels, and replies lose the context of the tweet they answer.
-- **The proposed gate component was not selected.** The hyperparameter search chose `use_hs_gate = False`, so the reported model relies on hierarchical decoding and the consistency loss rather than the feature gate. No component-by-component ablation was run.
 
 Section 15 of the notebook discusses each of these points with the supporting numbers.
 
