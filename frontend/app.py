@@ -7,7 +7,7 @@ from torch import nn
 from transformers import AutoConfig, AutoModel, AutoTokenizer
 
 PRETRAINED = "indobenchmark/indobert-base-p1"
-MODEL_PATH = "./models/custom_model_seed54.pt"   # taruh di folder yang sama dengan app.py
+MODEL_PATH = "./models/custom_model_seed50.pt"   # taruh di folder yang sama dengan app.py
 CATEGORIES = ["Agama", "Ras/Etnis", "Fisik", "Gender", "Lainnya"]
 JOINT = [("Individual", "Weak"), ("Individual", "Strong"), ("Group", "Moderate"), ("Group", "Strong")]
 
